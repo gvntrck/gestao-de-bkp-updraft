@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Índice de Backups (Updraft)</title>
+  <style>
+    :root { --pad: 12px; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; }
+    header { padding: 16px; border-bottom: 1px solid #ddd; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    main { padding: 16px; }
+    button { padding: 10px 12px; cursor: pointer; }
+    input[type="search"] { padding: 10px 12px; min-width: 260px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .muted { color: #666; }
+    .pill { display: inline-block; padding: 2px 8px; border: 1px solid #ccc; border-radius: 999px; font-size: 12px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+    th { position: sticky; top: 0; background: #fafafa; z-index: 1; }
+    tr:hover td { background: #fcfcfc; }
+    .right { text-align: right; }
+    .click { color: #0b57d0; cursor: pointer; text-decoration: underline; }
+    .card { border: 1px solid #e5e5e5; border-radius: 10px; padding: 12px; }
+    .split { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; }
+    @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
+    .kpi { display: flex; gap: 10px; flex-wrap: wrap; }
+    .kpi > div { border: 1px solid #eee; border-radius: 10px; padding: 10px 12px; background: #fff; }
+    progress { width: 260px; height: 16px; }
+    .small { font-size: 12px; }
+    .nowrap { white-space: nowrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .warn { color: #a05a00; }
+    .ok { color: #0b6b0b; }
+    .bad { color: #b00020; }
+    .btn-danger { background: #fee; color: #c00; border: 1px solid #faa; }
+    .btn-danger:hover { background: #fcc; }
+    .btn-danger:disabled { background: #eee; color: #aaa; border-color: #ddd; cursor: not-allowed; }
+    .toolbar { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; }
+    input[type=checkbox] { transform: scale(1.2); cursor: pointer; }
+    
+    /* Splitter & Sort */
+    .split { display: flex; gap: 0; align-items: stretch; }
+    .pane { flex: 1; min-width: 200px; display: flex; flex-direction: column; }
+    .resizer { width: 10px; cursor: col-resize; background: #f0f0f0; border-left: 1px solid #ddd; border-right: 1px solid #ddd; flex: 0 0 auto; margin: 0 8px; transition: background 0.2s; }
+    .resizer:hover, .resizer.dragging { background: #ccc; }
+    
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { background: #eee; }
+    th.sortable::after { content: " ↕"; font-size: 0.8em; color: #999; }
+    th.sortable.asc::after { content: " ⬆"; color: #333; }
+    th.sortable.desc::after { content: " ⬇"; color: #333; }
+
+    @media (max-width: 980px) { 
+      .split { flex-direction: column; } 
+      .resizer { display: none; }
+      .pane { width: 100% !important; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <button id="btnPick">Selecionar pasta raiz</button>
+  <button id="btnStop" disabled>Parar varredura</button>
+  <button id="btnExport" disabled>Exportar JSON</button>
+  <input id="search" type="search" placeholder="Buscar site / hash / data (YYYY-MM-DD)..." disabled />
+  <span id="status" class="muted">Nenhuma pasta selecionada.</span>
+  <progress id="prog" value="0" max="1" style="display:none"></progress>
+</header>
+
+<main class="grid">
+  <div class="card">
+    <div class="row">
+      <div class="kpi" id="kpis"></div>
+    </div>
+    <div class="row small muted" id="hint"></div>
+  </div>
+
+  <div class="split" id="splitLayout">
+    <div class="card pane" style="flex: 0 0 55%;">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <strong>Sites</strong>
+          <span class="pill" id="siteCount">0</span>
+        </div>
+        <div class="small muted">Clique em um site para ver detalhes</div>
+      </div>
+      <div style="overflow:auto; flex:1; border-radius: 8px; margin-top:10px;">
+        <table id="tblSites">
+          <thead>
+            <tr>
+              <th class="sortable" data-col="site">Site</th>
+              <th class="right nowrap sortable" data-col="groupCount">Backups (grupos)</th>
+              <th class="right nowrap sortable" data-col="zipCount">Arquivos</th>
+              <th class="right nowrap sortable" data-col="totalSize">Tamanho total</th>
+              <th class="nowrap sortable" data-col="oldest">Mais antigo</th>
+              <th class="nowrap sortable" data-col="newest">Mais recente</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="resizer" id="dragMe"></div>
+
+    <div class="card pane" style="flex:1;">
+      <div class="row" style="justify-content:space-between; align-items:flex-start;">
+        <div>
+          <strong>Detalhes do site</strong><br/>
+          <span id="selSite" class="muted">Nenhum selecionado</span>
+        </div>
+        <div class="small muted">Agrupado por <span class="mono">data+hora+hash</span></div>
+      </div>
+
+      <div id="siteDetails" class="small muted" style="margin-top:10px; overflow:auto; flex:1;">
+        Selecione um site na tabela à esquerda.
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  /** @typedef {{path:string, site:string, monthFolder:string, fileName:string, size:number, lastModified:number, parsed:ParsedUpdraft|null, handle:FileSystemFileHandle, parentHandle:FileSystemDirectoryHandle}} ZipRow */
+  /** @typedef {{date:string, time:string, siteSlug:string, hash:string, part:string, groupKey:string}} ParsedUpdraft */
+
+  const EXPECTED_PARTS = new Set(["database", "db", "plugins", "themes", "uploads", "others", "mu-plugins"]);
+
+  const els = {
+    btnPick: document.getElementById("btnPick"),
+    btnStop: document.getElementById("btnStop"),
+    btnExport: document.getElementById("btnExport"),
+    search: document.getElementById("search"),
+    status: document.getElementById("status"),
+    prog: document.getElementById("prog"),
+    tblSitesBody: document.querySelector("#tblSites tbody"),
+    siteCount: document.getElementById("siteCount"),
+    selSite: document.getElementById("selSite"),
+    siteDetails: document.getElementById("siteDetails"),
+    kpis: document.getElementById("kpis"),
+    hint: document.getElementById("hint"),
+  };
+
+  /** @type {{ abort: boolean }} */
+  const scanCtl = { abort: false };
+
+  /** @type {ZipRow[]} */
+  let allRows = [];
+
+  /** @type {Map<string, ReturnType<typeof buildSiteAgg>>} */
+  let siteAgg = new Map();
+
+  let selectedSite = null;
+  let siteSortAsc = false; // false=Newest first (default), true=Oldest first
+
+  // Tabela principal ordenação
+  let tblSortCol = "newest";
+  let tblSortAsc = false;
+
+  function fmtBytes(bytes) {
+    const units = ["B","KB","MB","GB","TB"];
+    let v = bytes;
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    const dp = i === 0 ? 0 : (v >= 100 ? 0 : v >= 10 ? 1 : 2);
+    return `${v.toFixed(dp)} ${units[i]}`;
+  }
+
+  function pad2(n) { return String(n).padStart(2, "0"); }
+
+  function safeText(s) { return (s ?? "").toString(); }
+
+  // Ex.: backup_2025-11-06-1639_bhappfitbotafogocom_e8df345c9c67-plugins.zip
+  // Também existe variação com "-db.zip" / "-database.zip" em alguns casos
+  function parseUpdraftZipName(fileName) {
+    const name = fileName;
+    if (!/\.(zip|gz)$/i.test(name)) return null;
+
+    // tenta casar o padrão mais comum do UpdraftPlus
+    const re = /^backup_(\d{4}-\d{2}-\d{2})-(\d{4})_(.+?)_([a-f0-9]{6,})-([^.]+)\.(zip|gz)$/i;
+    const m = name.match(re);
+    if (!m) return null;
+
+    const date = m[1];
+    const time = m[2];
+    const siteSlug = m[3];
+    const hash = m[4].toLowerCase();
+    const part = m[5].toLowerCase();
+
+    // groupKey: mesmo backup “completo” (data+hora+hash)
+    const groupKey = `${date}-${time}_${hash}`;
+
+    return { date, time, siteSlug, hash, part, groupKey };
+  }
+
+  async function* walkDir(dirHandle, pathParts = []) {
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (scanCtl.abort) return;
+      if (handle.kind === "file") {
+        yield { handle, parentHandle: dirHandle, pathParts: [...pathParts, name] };
+      } else if (handle.kind === "directory") {
+        yield* walkDir(handle, [...pathParts, name]);
+      }
+    }
+  }
+
+  function buildSiteAgg(rows) {
+    // Agrupa por groupKey (data+hora+hash). Dentro do grupo, contabiliza partes e tamanho.
+    /** @type {Map<string, {groupKey:string, date:string, time:string, hash:string, totalSize:number, files:ZipRow[], parts:Set<string>}>} */
+    const groups = new Map();
+
+    let totalSize = 0;
+    let zipCount = 0;
+    let oldest = null;
+    let newest = null;
+
+    for (const r of rows) {
+      zipCount++;
+      totalSize += r.size;
+
+      if (r.parsed) {
+        const dtKey = `${r.parsed.date}T${r.parsed.time}`;
+        if (!oldest || dtKey < oldest) oldest = dtKey;
+        if (!newest || dtKey > newest) newest = dtKey;
+
+        const key = r.parsed.groupKey;
+        if (!groups.has(key)) {
+          groups.set(key, {
+            groupKey: key,
+            date: r.parsed.date,
+            time: r.parsed.time,
+            hash: r.parsed.hash,
+            totalSize: 0,
+            files: [],
+            parts: new Set(),
+          });
+        }
+        const g = groups.get(key);
+        g.totalSize += r.size;
+        g.files.push(r);
+        g.parts.add(normalizePart(r.parsed.part));
+      } else {
+        // Se não parseou, ainda conta no total do site, mas não entra em grupos
+      }
+    }
+
+    const groupArr = [...groups.values()].sort((a, b) => {
+      const ak = `${a.date}T${a.time}_${a.hash}`;
+      const bk = `${b.date}T${b.time}_${b.hash}`;
+      return bk.localeCompare(ak); // desc
+    });
+
+    return {
+      totalSize,
+      zipCount,
+      groupCount: groups.size,
+      oldest,
+      newest,
+      groups: groupArr,
+    };
+  }
+
+  function normalizePart(part) {
+    const p = part.toLowerCase();
+    if (p === "db") return "database";
+    return p;
+  }
+
+  function groupCompleteness(partsSet) {
+    // Regra simples: se tem database + (plugins/themes/uploads/others) pelo menos 1, marca “parcial”/“ok”
+    const parts = new Set([...partsSet].map(normalizePart));
+    const hasDb = parts.has("database");
+    const hasSomeContent = parts.has("plugins") || parts.has("themes") || parts.has("uploads") || parts.has("others") || parts.has("mu-plugins");
+    const missing = [];
+    // “esperados” flexíveis: lista só para exibir (não bloqueia)
+    for (const p of ["database","plugins","themes","uploads","others"]) {
+      if (!parts.has(p)) missing.push(p);
+    }
+    const status =
+      hasDb && hasSomeContent ? "ok" :
+      hasDb || hasSomeContent ? "warn" : "bad";
+
+    return { status, missing, hasDb, hasSomeContent };
+  }
+
+  function setStatus(text) {
+    els.status.textContent = text;
+  }
+
+  function setProgress(show, value = 0, max = 1) {
+    els.prog.style.display = show ? "" : "none";
+    els.prog.max = max;
+    els.prog.value = value;
+  }
+
+  function renderKPIs(filteredRows) {
+    const totalZips = filteredRows.length;
+    const totalBytes = filteredRows.reduce((s, r) => s + r.size, 0);
+    const sites = new Set(filteredRows.map(r => r.site)).size;
+
+    // grupos somente para arquivos parseados
+    const groupKeys = new Set(filteredRows.filter(r => r.parsed).map(r => `${r.site}::${r.parsed.groupKey}`)).size;
+
+    els.kpis.innerHTML = "";
+    const k = [
+      ["Sites", sites],
+      ["Backups (grupos)", groupKeys],
+      ["Arquivos", totalZips],
+      ["Tamanho total", fmtBytes(totalBytes)],
+    ];
+    for (const [label, val] of k) {
+      const div = document.createElement("div");
+      div.innerHTML = `<div class="small muted">${safeText(label)}</div><div><strong>${safeText(val)}</strong></div>`;
+      els.kpis.appendChild(div);
+    }
+  }
+
+  function renderSitesTable(filteredMap) {
+    els.tblSitesBody.innerHTML = "";
+
+    const rows = [...filteredMap.entries()].map(([site, agg]) => ({ site, ...agg }));
+    
+    // Sort rows
+    rows.sort((a, b) => {
+      let vA = a[tblSortCol];
+      let vB = b[tblSortCol];
+
+      // fallback nulls
+      if (vA == null) vA = "";
+      if (vB == null) vB = "";
+
+      // numeric check
+      if (typeof vA === "number" && typeof vB === "number") {
+        return tblSortAsc ? vA - vB : vB - vA;
+      }
+      
+      // string check
+      vA = vA.toString().toLowerCase();
+      vB = vB.toString().toLowerCase();
+      if (vA < vB) return tblSortAsc ? -1 : 1;
+      if (vA > vB) return tblSortAsc ? 1 : -1;
+      return 0;
+    });
+
+    els.siteCount.textContent = String(rows.length);
+    
+    // Atualiza headers visualmente
+    document.querySelectorAll("#tblSites th.sortable").forEach(th => {
+      th.classList.remove("asc", "desc");
+      if (th.dataset.col === tblSortCol) {
+        th.classList.add(tblSortAsc ? "asc" : "desc");
+      }
+    });
+
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+
+      const oldest = r.oldest ? `${r.oldest.slice(0,10)} ${r.oldest.slice(11,15)}` : "-";
+      const newest = r.newest ? `${r.newest.slice(0,10)} ${r.newest.slice(11,15)}` : "-";
+
+      tr.innerHTML = `
+        <td><span class="click" data-site="${encodeURIComponent(r.site)}">${safeText(r.site)}</span></td>
+        <td class="right">${r.groupCount}</td>
+        <td class="right">${r.zipCount}</td>
+        <td class="right">${fmtBytes(r.totalSize)}</td>
+        <td class="nowrap">${safeText(oldest)}</td>
+        <td class="nowrap">${safeText(newest)}</td>
+      `;
+
+      tr.querySelector(".click").addEventListener("click", () => {
+        selectSite(r.site);
+      });
+
+      els.tblSitesBody.appendChild(tr);
+    }
+  }
+
+  async function deleteGroups(site, groupKeys) {
+    if (!groupKeys.length) return;
+    if (!confirm(`ATENÇÃO: Você está prestes a EXCLUIR PERMANENTEMENTE ${groupKeys.length} grupo(s) de backup do disco.\n\nEssa ação não pode ser desfeita.\n\nDeseja continuar?`)) return;
+
+    const keysSet = new Set(groupKeys);
+    // Identifica arquivos para deletar
+    const filesToDelete = allRows.filter(r => r.site === site && r.parsed && keysSet.has(r.parsed.groupKey));
+
+    let deletedCount = 0;
+    let errors = 0;
+
+    setStatus(`Apagando ${filesToDelete.length} arquivos...`);
+
+    for (const row of filesToDelete) {
+      try {
+        if (row.parentHandle) {
+          await row.parentHandle.removeEntry(row.fileName);
+          deletedCount++;
+        } else {
+          console.error("Sem parentHandle para", row.fileName);
+          errors++;
+        }
+      } catch (e) {
+        console.error("Erro ao apagar", row.fileName, e);
+        errors++;
+      }
+    }
+
+    // Remove da memória
+    const deletedFilesSet = new Set(filesToDelete);
+    allRows = allRows.filter(r => !deletedFilesSet.has(r));
+
+    // Atualiza interface
+    setStatus(`Exclusão finalizada: ${deletedCount} arquivos apagados.${errors ? " (" + errors + " erros)" : ""}`);
+    applyFilter();
+  }
+
+  function renderSiteDetails(site, rowsForSite, agg) {
+    els.selSite.textContent = site;
+
+    const extra = rowsForSite.filter(r => !r.parsed);
+    const extraMsg = extra.length
+      ? `<div class="small muted">Arquivos fora do padrão Updraft detectados: <strong>${extra.length}</strong></div>`
+      : "";
+
+    // Ordenação
+    let groups = [...agg.groups];
+    if (siteSortAsc) {
+      // Oldest first
+      groups.sort((a, b) => {
+        const ak = `${a.date}T${a.time}_${a.hash}`;
+        const bk = `${b.date}T${b.time}_${b.hash}`;
+        return ak.localeCompare(bk);
+      });
+    } else {
+      // Newest first (default from agg is usually sorted, but lets force it)
+      groups.sort((a, b) => {
+        const ak = `${a.date}T${a.time}_${a.hash}`;
+        const bk = `${b.date}T${b.time}_${b.hash}`;
+        return bk.localeCompare(ak);
+      });
+    }
+
+    // Container para a lista
+    const listContainer = document.createElement("div");
+
+    const groupsHtml = groups.map(g => {
+      const comp = groupCompleteness(g.parts);
+      const cls = comp.status === "ok" ? "ok" : comp.status === "warn" ? "warn" : "bad";
+      const missingTxt = comp.missing.length ? `Faltando: ${comp.missing.join(", ")}` : "Partes principais presentes";
+
+      const partsList = [...g.parts].sort().map(p => `<span class="pill mono">${safeText(p)}</span>`).join(" ");
+      const filesList = g.files
+        .slice()
+        .sort((a, b) => a.fileName.localeCompare(b.fileName))
+        .map(f => {
+          const month = f.monthFolder ? `<span class="pill">${safeText(f.monthFolder)}</span>` : "";
+          return `<div class="mono small">${safeText(f.fileName)} <span class="muted">(${fmtBytes(f.size)})</span> ${month}</div>`;
+        })
+        .join("");
+
+      return `
+        <div class="card" style="margin-top:12px;">
+          <div class="row" style="justify-content:flex-start; align-items:flex-start; gap:12px;">
+            <input type="checkbox" class="chk-group" value="${g.groupKey}" />
+            <div style="flex:1;">
+              <div class="row" style="justify-content:space-between;">
+                <div>
+                  <strong class="mono">${safeText(g.date)}-${safeText(g.time)}</strong>
+                  <span class="pill mono">${safeText(g.hash)}</span>
+                  <span class="pill ${cls}">${comp.status.toUpperCase()}</span>
+                </div>
+                <div class="muted">${fmtBytes(g.totalSize)} • ${g.files.length} arquivo(s)</div>
+              </div>
+              <div class="small ${cls}" style="margin-top:6px;">${safeText(missingTxt)}</div>
+              <div style="margin-top:8px;">${partsList}</div>
+              <details style="margin-top:10px;">
+                <summary class="small">Ver arquivos</summary>
+                <div style="margin-top:8px;">${filesList}</div>
+              </details>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    listContainer.innerHTML = groupsHtml || `<div class="muted" style="margin-top:10px;">Nenhum arquivo com padrão Updraft reconhecido para este site.</div>`;
+
+    const oldest = agg.oldest ? `${agg.oldest.slice(0,10)} ${agg.oldest.slice(11,15)}` : "-";
+    const newest = agg.newest ? `${agg.newest.slice(0,10)} ${agg.newest.slice(11,15)}` : "-";
+
+    // KPI area
+    const kpiHtml = `
+      <div class="kpi">
+        <div><div class="small muted">Backups (grupos)</div><div><strong>${agg.groupCount}</strong></div></div>
+        <div><div class="small muted">Arquivos</div><div><strong>${agg.zipCount}</strong></div></div>
+        <div><div class="small muted">Tamanho total</div><div><strong>${fmtBytes(agg.totalSize)}</strong></div></div>
+        <div><div class="small muted">Mais antigo</div><div><strong>${safeText(oldest)}</strong></div></div>
+        <div><div class="small muted">Mais recente</div><div><strong>${safeText(newest)}</strong></div></div>
+      </div>
+      <div style="margin-top:10px;">${extraMsg}</div>
+    `;
+
+    // Toolbar
+    const toolbar = document.createElement("div");
+    toolbar.className = "toolbar";
+    toolbar.style.marginTop = "16px";
+    toolbar.style.padding = "10px";
+    toolbar.style.background = "#f9f9f9";
+    toolbar.style.borderRadius = "8px";
+    toolbar.style.justifyContent = "space-between";
+
+    const sortBtn = document.createElement("button");
+    sortBtn.textContent = siteSortAsc ? "Ordem: Mais Antigos Primeiro ⬆" : "Ordem: Mais Recentes Primeiro ⬇";
+    sortBtn.onclick = () => {
+      siteSortAsc = !siteSortAsc;
+      renderSiteDetails(site, rowsForSite, agg);
+    };
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.textContent = "Excluir Selecionados";
+    deleteBtn.className = "btn-danger";
+    deleteBtn.disabled = true;
+
+    // Checkbox "Select All"
+    const selAllLabel = document.createElement("label");
+    selAllLabel.style.display = "flex";
+    selAllLabel.style.gap = "8px";
+    selAllLabel.style.alignItems = "center";
+    selAllLabel.style.cursor = "pointer";
+    selAllLabel.innerHTML = `<input type="checkbox" id="chkAll" /> Selecionar Todos`;
+
+    toolbar.appendChild(sortBtn);
+    
+    const rightSide = document.createElement("div");
+    rightSide.className = "row";
+    rightSide.appendChild(selAllLabel);
+    rightSide.appendChild(deleteBtn);
+    toolbar.appendChild(rightSide);
+
+    // Assembly
+    els.siteDetails.innerHTML = "";
+    const kpiDiv = document.createElement("div");
+    kpiDiv.innerHTML = kpiHtml;
+    els.siteDetails.appendChild(kpiDiv);
+    
+    if (groups.length > 0) {
+      els.siteDetails.appendChild(toolbar);
+      els.siteDetails.appendChild(listContainer);
+    } else {
+       els.siteDetails.appendChild(listContainer); // msg vazio
+    }
+
+    // Logic for checkboxes
+    const allChks = listContainer.querySelectorAll(".chk-group");
+    const chkAll = toolbar.querySelector("#chkAll");
+
+    function updateBtn() {
+      const count = listContainer.querySelectorAll(".chk-group:checked").length;
+      deleteBtn.textContent = `Excluir ${count} Selecionado(s)`;
+      deleteBtn.disabled = count === 0;
+    }
+
+    chkAll.addEventListener("change", (e) => {
+      for (const chk of allChks) chk.checked = e.target.checked;
+      updateBtn();
+    });
+
+    for (const chk of allChks) {
+      chk.addEventListener("change", () => {
+        updateBtn();
+        if (!chk.checked) chkAll.checked = false;
+      });
+    }
+
+    deleteBtn.onclick = () => {
+      const selected = Array.from(allChks).filter(c => c.checked).map(c => c.value);
+      deleteGroups(site, selected);
+    };
+  }
+
+  function applyFilter() {
+    const q = els.search.value.trim().toLowerCase();
+
+    const filteredRows = !q ? allRows : allRows.filter(r => {
+      const inName = r.fileName.toLowerCase().includes(q);
+      const inSite = r.site.toLowerCase().includes(q);
+      const inPath = r.path.toLowerCase().includes(q);
+      const inParsed = r.parsed
+        ? (r.parsed.hash.includes(q) || r.parsed.date.includes(q) || r.parsed.part.includes(q) || r.parsed.groupKey.includes(q))
+        : false;
+      return inName || inSite || inPath || inParsed;
+    });
+
+    // rebuild aggs from filtered rows
+    const map = new Map();
+    for (const r of filteredRows) {
+      if (!map.has(r.site)) map.set(r.site, []);
+      map.get(r.site).push(r);
+    }
+
+    siteAgg = new Map();
+    for (const [site, rows] of map.entries()) {
+      siteAgg.set(site, buildSiteAgg(rows));
+    }
+
+    renderKPIs(filteredRows);
+    renderSitesTable(siteAgg);
+
+    // manter seleção se ainda existir
+    if (selectedSite && siteAgg.has(selectedSite)) {
+      const rowsForSite = filteredRows.filter(r => r.site === selectedSite);
+      renderSiteDetails(selectedSite, rowsForSite, siteAgg.get(selectedSite));
+    } else {
+      selectedSite = null;
+      els.selSite.textContent = "Nenhum selecionado";
+      els.siteDetails.textContent = "Selecione um site na tabela à esquerda.";
+    }
+
+    els.btnExport.disabled = filteredRows.length === 0;
+    els.hint.textContent = allRows.length
+      ? `Dica: filtre por domínio, por hash, ou por data (ex.: 2025-11-06).`
+      : "";
+  }
+
+  function selectSite(site) {
+    selectedSite = site;
+    const rowsForSite = allRows.filter(r => r.site === site);
+    const agg = siteAgg.get(site) ?? buildSiteAgg(rowsForSite);
+    renderSiteDetails(site, rowsForSite, agg);
+  }
+
+  async function scan(rootDirHandle) {
+    scanCtl.abort = false;
+    els.btnStop.disabled = false;
+    els.search.disabled = true;
+    els.btnExport.disabled = true;
+    setProgress(true, 0, 1);
+    setStatus("Varredura em andamento...");
+
+    allRows = [];
+    let processed = 0;
+
+    // não existe contagem total sem varrer; progresso por “arquivos encontrados”
+    setProgress(true, 0, 1);
+
+    try {
+      for await (const entry of walkDir(rootDirHandle, [])) {
+        if (scanCtl.abort) break;
+
+        const { handle, parentHandle, pathParts } = entry;
+        const fileName = pathParts[pathParts.length - 1] ?? "";
+        if (!/\.(zip|gz)$/i.test(fileName)) continue;
+
+        const parsed = parseUpdraftZipName(fileName);
+        if (!parsed) continue; // Ignora arquivos que não seguem o padrão Updraft estrito
+
+        const file = await handle.getFile();
+        const size = file.size;
+        const lastModified = file.lastModified;
+
+        const site = parsed.siteSlug;
+        const monthFolder = parsed.date.slice(0, 7); // YYYY-MM
+
+        allRows.push({
+          path: pathParts.join("/"),
+          site,
+          monthFolder,
+          fileName,
+          size,
+          lastModified,
+          parsed,
+          handle,
+          parentHandle,
+        });
+
+        processed++;
+        if (processed % 50 === 0) {
+          setStatus(`Varredura... ${processed} arquivo(s) encontrado(s)`);
+          setProgress(true, processed, processed + 50);
+        }
+      }
+    } finally {
+      els.btnStop.disabled = true;
+      els.search.disabled = false;
+    }
+
+    setProgress(false);
+    setStatus(scanCtl.abort ? "Varredura interrompida." : "Varredura concluída.");
+    els.search.value = "";
+    applyFilter();
+  }
+
+  function exportJSON() {
+    const data = {
+      generatedAt: new Date().toISOString(),
+      rows: allRows,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "updraft-index.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  els.btnPick.addEventListener("click", async () => {
+    if (!("showDirectoryPicker" in window)) {
+      setStatus("Este navegador não suporta seleção de pasta. Use Chrome/Edge.");
+      return;
+    }
+
+    try {
+      const root = await window.showDirectoryPicker({ mode: "readwrite" });
+      setStatus("Pasta selecionada. Iniciando varredura...");
+      await scan(root);
+    } catch (e) {
+      setStatus("Nenhuma pasta selecionada.");
+    }
+  });
+
+  els.btnStop.addEventListener("click", () => {
+    scanCtl.abort = true;
+    setStatus("Interrompendo...");
+  });
+
+  els.btnExport.addEventListener("click", exportJSON);
+
+  els.search.addEventListener("input", () => applyFilter());
+
+  // Splitter logic
+  const resizer = document.getElementById("dragMe");
+  const leftPane = resizer.previousElementSibling;
+  
+  let x = 0;
+  let leftW = 0;
+  let parentW = 0;
+
+  const onMouseMove = (e) => {
+    const dx = e.clientX - x;
+    const newPerc = ((leftW + dx) * 100) / parentW;
+    // Limits
+    if (newPerc < 10) return;
+    if (newPerc > 90) return;
+    leftPane.style.flex = `0 0 ${newPerc}%`;
+  };
+
+  const onMouseUp = () => {
+    resizer.classList.remove("dragging");
+    document.removeEventListener("mousemove", onMouseMove);
+    document.removeEventListener("mouseup", onMouseUp);
+  };
+
+  resizer.addEventListener("mousedown", (e) => {
+    x = e.clientX;
+    leftW = leftPane.getBoundingClientRect().width;
+    parentW = resizer.parentNode.getBoundingClientRect().width;
+    resizer.classList.add("dragging");
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  });
+
+  // Table Sort Headers
+  document.querySelectorAll("#tblSites th.sortable").forEach(th => {
+    th.addEventListener("click", () => {
+      const col = th.dataset.col;
+      if (tblSortCol === col) {
+        tblSortAsc = !tblSortAsc;
+      } else {
+        tblSortCol = col;
+        tblSortAsc = true; // default asc for new col? or desc? usually depends. Let's start asc
+        // Ajuste fino: para números/datas, desc costuma ser melhor default, mas ok.
+        if (col === "totalSize" || col === "zipCount" || col === "groupCount" || col === "newest") {
+           tblSortAsc = false;
+        }
+      }
+      // Re-apply filter to trigger re-render sorted
+      applyFilter();
+    });
+  });
+
+})();
+</script>
+</body>
+</html>
